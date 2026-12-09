@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -18,6 +19,7 @@ import '../../../shared/dialogs/download_options_sheet.dart';
 import '../../../widgets/noteshub_app_bar.dart';
 import '../../downloads/logic/download_cubit.dart';
 import '../../downloads/logic/download_state.dart';
+import '../logic/web_pdf_zoom_controller.dart';
 
 // Platform-conditional file helper
 import 'dart:io' if (dart.library.html) '../../../core/storage/web_storage_stub.dart' as io;
@@ -41,7 +43,15 @@ class PdfViewerScreen extends StatefulWidget {
 }
 
 class _PdfViewerScreenState extends State<PdfViewerScreen> {
+  static const double _minZoomScale = 0.1;
+  static const double _maxZoomScale = 6.0;
+  static const double _mouseWheelScrollMultiplier = 0.2;
+
   late final PdfViewerController _pdfViewerController;
+  final WebPdfZoomController _webZoomController = WebPdfZoomController(
+    minScale: _minZoomScale,
+    maxScale: _maxZoomScale,
+  );
   PdfTextSearcher? _textSearcher;
 
   final TextEditingController _searchController = TextEditingController();
@@ -546,11 +556,15 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     final viewerParams = PdfViewerParams(
       margin: 12.0,
       backgroundColor: isDark ? const Color(0xFF070B18) : const Color(0xFFF5F0E6),
-      minScale: 0.1,
-      maxScale: 6.0,
+      minScale: _minZoomScale,
+      maxScale: _maxZoomScale,
       useAlternativeFitScaleAsMinScale: false,
       boundaryMargin: const EdgeInsets.all(80),
       enableKeyboardNavigation: true,
+      // On Web, handle wheel/trackpad signals in _handleWebPointerSignal so zoom
+      // steps are normalized to 10% increments without affecting mobile behavior.
+      scaleEnabled: !kIsWeb,
+      scrollByMouseWheel: kIsWeb ? null : _mouseWheelScrollMultiplier,
       pagePaintCallbacks: [
         (canvas, pageRect, page) {
           _textSearcher?.pageTextMatchPaintCallback(canvas, pageRect, page);
@@ -779,8 +793,78 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     );
   }
 
+  void _applyWebZoomAroundPointer(Offset globalPosition, double newZoom) {
+    final localPos = _pdfViewerController.globalToLocal(globalPosition);
+    if (localPos != null) {
+      _pdfViewerController.zoomOnLocalPosition(
+        localPosition: localPos,
+        newZoom: newZoom,
+        duration: Duration.zero,
+      );
+    } else {
+      _pdfViewerController.setZoom(
+        _pdfViewerController.centerPosition,
+        newZoom,
+        duration: Duration.zero,
+      );
+    }
+  }
+
+  void _handleWebPointerSignal(PointerSignalEvent event) {
+    if (!kIsWeb || !_pdfViewerController.isReady) return;
+
+    if (event is PointerScaleEvent) {
+      final newZoom = _webZoomController.handleScaleFactor(
+        currentZoom: _pdfViewerController.currentZoom,
+        scale: event.scale,
+      );
+      if (newZoom != null) {
+        _applyWebZoomAroundPointer(event.position, newZoom);
+      }
+      return;
+    }
+
+    if (event is PointerScrollEvent) {
+      final isZoomModifierPressed = HardwareKeyboard.instance.isControlPressed ||
+          HardwareKeyboard.instance.isMetaPressed;
+
+      if (isZoomModifierPressed) {
+        final newZoom = _webZoomController.handleScrollDelta(
+          currentZoom: _pdfViewerController.currentZoom,
+          deltaX: event.scrollDelta.dx,
+          deltaY: event.scrollDelta.dy,
+        );
+        if (newZoom != null) {
+          _applyWebZoomAroundPointer(event.position, newZoom);
+        }
+        return;
+      }
+
+      // Trackpad panning is already handled natively by pdfrx's InteractiveViewer.
+      if (event.kind == PointerDeviceKind.trackpad) {
+        return;
+      }
+
+      // Preserve normal vertical/horizontal mouse wheel scrolling on Web.
+      final currentZoom = _pdfViewerController.currentZoom;
+      if (!currentZoom.isFinite || currentZoom <= 0) return;
+
+      final dx = -event.scrollDelta.dx * _mouseWheelScrollMultiplier / currentZoom;
+      final dy = -event.scrollDelta.dy * _mouseWheelScrollMultiplier / currentZoom;
+      final m = _pdfViewerController.value.clone()
+        ..translateByDouble(dx, dy, 0, 1);
+      _pdfViewerController.value = m;
+    }
+  }
+
   Widget _buildViewerWithRotation(PdfViewerParams params) {
-    final viewer = _buildPdfViewer(params);
+    Widget viewer = _buildPdfViewer(params);
+    if (kIsWeb) {
+      viewer = Listener(
+        onPointerSignal: _handleWebPointerSignal,
+        child: viewer,
+      );
+    }
     if (_quarterTurns == 0) return viewer;
     return RotatedBox(quarterTurns: _quarterTurns, child: viewer);
   }
