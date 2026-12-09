@@ -159,4 +159,63 @@ void main() {
       expect(controller.handleScaleFactor(currentZoom: 1.0, scale: -1.0), isNull);
     });
   });
+
+  group('Toolbar button zoom steps (applyZoomStep)', () {
+    late WebPdfZoomController controller;
+
+    setUp(() {
+      controller = WebPdfZoomController(minScale: 0.1, maxScale: 6.0);
+    });
+
+    test('zooms in by 10% per click without 2x stops (100% -> 110% -> 121% -> 133.1% -> 146.41%)', () {
+      double zoom = 1.0;
+
+      final expectedSteps = [1.10, 1.21, 1.331, 1.4641];
+      final expectedPercents = [110, 121, 133, 146];
+
+      for (var i = 0; i < expectedSteps.length; i++) {
+        final next = controller.applyZoomStep(currentZoom: zoom, zoomIn: true);
+        expect(next, isNotNull);
+        expect(next!, closeTo(expectedSteps[i], 1e-6));
+        expect((next * 100).round(), equals(expectedPercents[i]));
+        // Never jumps by ~97% or ~200%
+        expect(next - zoom, lessThan(zoom * 0.15));
+        zoom = next;
+      }
+    });
+
+    test('zooms out by 10% per click (100% -> 90% -> 81% -> 72.9%)', () {
+      double zoom = 1.0;
+
+      final expectedSteps = [0.90, 0.81, 0.729];
+      final expectedPercents = [90, 81, 73];
+
+      for (var i = 0; i < expectedSteps.length; i++) {
+        final next = controller.applyZoomStep(currentZoom: zoom, zoomIn: false);
+        expect(next, isNotNull);
+        expect(next!, closeTo(expectedSteps[i], 1e-6));
+        expect((next * 100).round(), equals(expectedPercents[i]));
+        zoom = next;
+      }
+    });
+
+    test('rapid successive clicks apply cumulative 10% steps without cooldown loss', () {
+      double zoom = 1.0;
+      for (var i = 0; i < 5; i++) {
+        final next = controller.applyZoomStep(currentZoom: zoom, zoomIn: true);
+        expect(next, isNotNull);
+        zoom = next!;
+      }
+      expect(zoom, closeTo(1.61051, 1e-5));
+      expect((zoom * 100).round(), equals(161));
+    });
+
+    test('respects minScale and maxScale boundaries for toolbar buttons', () {
+      expect(controller.applyZoomStep(currentZoom: 5.9, zoomIn: true), equals(6.0));
+      expect(controller.applyZoomStep(currentZoom: 6.0, zoomIn: true), isNull);
+
+      expect(controller.applyZoomStep(currentZoom: 0.105, zoomIn: false), equals(0.1));
+      expect(controller.applyZoomStep(currentZoom: 0.1, zoomIn: false), isNull);
+    });
+  });
 }

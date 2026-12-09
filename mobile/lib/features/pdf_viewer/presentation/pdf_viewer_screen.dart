@@ -139,7 +139,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     final newZoom = _pdfViewerController.currentZoom;
     final newPage = _pdfViewerController.pageNumber;
 
-    if ((newZoom - _zoomLevel).abs() > 0.005 || (newPage != null && newPage != _currentPage)) {
+    if ((newZoom - _zoomLevel).abs() > 0.0005 || (newPage != null && newPage != _currentPage)) {
       setState(() {
         _zoomLevel = newZoom;
         if (newPage != null) _currentPage = newPage;
@@ -251,15 +251,41 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 
   // --- Zoom Controls ---
   void _zoomIn() {
-    if (_pdfViewerController.isReady) {
-      _pdfViewerController.zoomUp();
+    if (!_pdfViewerController.isReady) return;
+    if (kIsWeb) {
+      final nextZoom = _webZoomController.applyZoomStep(
+        currentZoom: _pdfViewerController.currentZoom,
+        zoomIn: true,
+      );
+      if (nextZoom != null) {
+        _pdfViewerController.setZoom(
+          _pdfViewerController.centerPosition,
+          nextZoom,
+          duration: Duration.zero,
+        );
+      }
+      return;
     }
+    _pdfViewerController.zoomUp();
   }
 
   void _zoomOut() {
-    if (_pdfViewerController.isReady) {
-      _pdfViewerController.zoomDown();
+    if (!_pdfViewerController.isReady) return;
+    if (kIsWeb) {
+      final nextZoom = _webZoomController.applyZoomStep(
+        currentZoom: _pdfViewerController.currentZoom,
+        zoomIn: false,
+      );
+      if (nextZoom != null) {
+        _pdfViewerController.setZoom(
+          _pdfViewerController.centerPosition,
+          nextZoom,
+          duration: Duration.zero,
+        );
+      }
+      return;
     }
+    _pdfViewerController.zoomDown();
   }
 
   void _resetZoom() {
@@ -606,7 +632,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                 NotesHubAppBar(
                   title: widget.title,
                   subtitle: _pageCount > 0
-                      ? 'Page $_currentPage of $_pageCount • ${(_zoomLevel * 100).toInt()}%'
+                      ? 'Page $_currentPage of $_pageCount • ${(_zoomLevel * 100).round()}%'
                       : 'Loading document...',
                   showAdminControls: false,
                   showDownloadsButton: false,
@@ -1079,7 +1105,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                 icon: const Icon(Icons.remove_rounded, size: 18),
                 color: isDark ? RoyalColors.pearlWhite : RoyalColors.midnightNavy,
                 tooltip: 'Zoom out (-)',
-                onPressed: _zoomLevel > 0.15 ? _zoomOut : null,
+                onPressed: _zoomLevel > _minZoomScale + 0.001 ? _zoomOut : null,
               ),
 
               // Current Zoom indicator (Clickable to reset to 100%)
@@ -1091,7 +1117,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                     child: Text(
-                      '${(_zoomLevel * 100).toInt()}%',
+                      '${(_zoomLevel * 100).round()}%',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
@@ -1107,7 +1133,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                 icon: const Icon(Icons.add_rounded, size: 18),
                 color: isDark ? RoyalColors.pearlWhite : RoyalColors.midnightNavy,
                 tooltip: 'Zoom in (+)',
-                onPressed: _zoomLevel < 5.8 ? _zoomIn : null,
+                onPressed: _zoomLevel < _maxZoomScale - 0.001 ? _zoomIn : null,
               ),
 
               // Fit to Width
